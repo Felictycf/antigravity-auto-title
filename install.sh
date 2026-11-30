@@ -5,19 +5,19 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_DIR="${HOME}/.gemini/config"
 HOOKS_DIR="${CONFIG_DIR}/hooks"
 HOOKS_JSON="${CONFIG_DIR}/hooks.json"
-TARGET_SCRIPT="${HOOKS_DIR}/auto_zh_title.py"
-TARGET_ENV="${HOOKS_DIR}/auto_zh_title.env"
+TARGET_SCRIPT="${HOOKS_DIR}/auto_title.py"
+TARGET_ENV="${HOOKS_DIR}/auto_title.env"
 
 mkdir -p "${HOOKS_DIR}"
 
-cp "${SCRIPT_DIR}/hooks/auto_zh_title.py" "${TARGET_SCRIPT}"
+cp "${SCRIPT_DIR}/hooks/auto_title.py" "${TARGET_SCRIPT}"
 chmod +x "${TARGET_SCRIPT}"
 echo "Installed hook script -> ${TARGET_SCRIPT}"
 
 if [[ ! -f "${TARGET_ENV}" ]]; then
   cp "${SCRIPT_DIR}/.env.example" "${TARGET_ENV}"
   chmod 600 "${TARGET_ENV}"
-  echo "Created config template -> ${TARGET_ENV} (please fill in ZH_TITLE_API_KEY)"
+  echo "Created config template -> ${TARGET_ENV} (please fill in AUTO_TITLE_API_KEY)"
 else
   echo "Kept existing env file -> ${TARGET_ENV}"
 fi
@@ -40,7 +40,7 @@ if hooks_json.exists():
 else:
     data = {}
 
-data["auto-zh-title"] = {
+data["auto-title"] = {
     "SessionStart": [
         {
             "type": "command",

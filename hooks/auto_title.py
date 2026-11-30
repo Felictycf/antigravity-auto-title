@@ -17,15 +17,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-CACHE_DIR = Path.home() / ".cache" / "antigravity-zh-title"
+CACHE_DIR = Path.home() / ".cache" / "antigravity-auto-title"
 LOCKS_DIR = CACHE_DIR / "locks"
 PROCESSED_PATH = CACHE_DIR / "processed.json"
 LOG_PATH = CACHE_DIR / "hook.log"
-DEFAULT_ENV_FILE = Path.home() / ".gemini" / "config" / "hooks" / "auto_zh_title.env"
+DEFAULT_ENV_FILE = Path.home() / ".gemini" / "config" / "hooks" / "auto_title.env"
+LEGACY_ENV_FILE = Path.home() / ".gemini" / "config" / "hooks" / "auto_zh_title.env"
 
 DEFAULT_BASE_URL = "https://api.deepseek.com/v1"
 DEFAULT_MODEL = "deepseek-chat"
-DEFAULT_LANG = "zh"
+DEFAULT_LANG = "auto"
 MAX_PROCESSED_ENTRIES = 2000
 
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
@@ -188,13 +189,19 @@ def parse_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def _resolve_env_file() -> Path:
+    explicit = os.environ.get("AUTO_TITLE_ENV_FILE", "").strip() or os.environ.get("ZH_TITLE_ENV_FILE", "").strip()
+    if explicit:
+        return Path(explicit)
+    if DEFAULT_ENV_FILE.is_file():
+        return DEFAULT_ENV_FILE
+    if LEGACY_ENV_FILE.is_file():
+        return LEGACY_ENV_FILE
+    return DEFAULT_ENV_FILE
+
+
 def _pick_setting(*keys: str, default: str = "") -> str:
-    env_file = Path(
-        os.environ.get("ZH_TITLE_ENV_FILE", "").strip()
-        or os.environ.get("AUTO_TITLE_ENV_FILE", "").strip()
-        or DEFAULT_ENV_FILE
-    )
-    file_cfg = parse_env_file(env_file)
+    file_cfg = parse_env_file(_resolve_env_file())
     for key in keys:
         val = os.environ.get(key, "").strip()
         if val and not val.startswith(("{", "$")):
@@ -258,25 +265,25 @@ def should_skip_existing_title(current_title: str, lang_spec: dict[str, Any], pr
 
 def load_llm_config() -> dict[str, Any] | None:
     """Load LLM and language settings without logging secrets."""
-    api_key = _pick_setting("ZH_TITLE_API_KEY", "AUTO_TITLE_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY")
+    api_key = _pick_setting("AUTO_TITLE_API_KEY", "ZH_TITLE_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY")
     if not api_key or api_key == "YOUR_API_KEY_HERE":
         return None
 
-    base_url = _pick_setting("ZH_TITLE_BASE_URL", "AUTO_TITLE_BASE_URL", default=DEFAULT_BASE_URL).rstrip("/")
-    model = _pick_setting("ZH_TITLE_MODEL", "AUTO_TITLE_MODEL", default=DEFAULT_MODEL)
-    api_format = _pick_setting("ZH_TITLE_API_FORMAT", "AUTO_TITLE_API_FORMAT", default="auto").lower()
+    base_url = _pick_setting("AUTO_TITLE_BASE_URL", "ZH_TITLE_BASE_URL", default=DEFAULT_BASE_URL).rstrip("/")
+    model = _pick_setting("AUTO_TITLE_MODEL", "ZH_TITLE_MODEL", default=DEFAULT_MODEL)
+    api_format = _pick_setting("AUTO_TITLE_API_FORMAT", "ZH_TITLE_API_FORMAT", default="auto").lower()
     if api_format == "auto":
         api_format = "anthropic" if "anthropic" in base_url.lower() else "openai"
 
     disable_thinking_raw = _pick_setting(
-        "ZH_TITLE_DISABLE_THINKING", "AUTO_TITLE_DISABLE_THINKING", default="true"
+        "AUTO_TITLE_DISABLE_THINKING", "ZH_TITLE_DISABLE_THINKING", default="true"
     ).lower()
     disable_thinking = disable_thinking_raw in ("1", "true", "yes", "on")
 
-    lang_spec = resolve_lang_spec(_pick_setting("ZH_TITLE_LANG", "AUTO_TITLE_LANG", default=DEFAULT_LANG))
-    custom_prompt = _pick_setting("ZH_TITLE_PROMPT", "AUTO_TITLE_PROMPT", default="")
+    lang_spec = resolve_lang_spec(_pick_setting("AUTO_TITLE_LANG", "ZH_TITLE_LANG", default=DEFAULT_LANG))
+    custom_prompt = _pick_setting("AUTO_TITLE_PROMPT", "ZH_TITLE_PROMPT", default="")
 
-    max_len_raw = _pick_setting("ZH_TITLE_MAX_LEN", "AUTO_TITLE_MAX_LEN", default="")
+    max_len_raw = _pick_setting("AUTO_TITLE_MAX_LEN", "ZH_TITLE_MAX_LEN", default="")
     max_len = int(lang_spec["default_max_len"])
     if max_len_raw:
         try:
@@ -297,7 +304,7 @@ def load_llm_config() -> dict[str, Any] | None:
 
 
 def get_safeguard_delay() -> float:
-    raw = _pick_setting("ZH_TITLE_SAFEGUARD_DELAY", "AUTO_TITLE_SAFEGUARD_DELAY", default="5.0")
+    raw = _pick_setting("AUTO_TITLE_SAFEGUARD_DELAY", "ZH_TITLE_SAFEGUARD_DELAY", default="5.0")
     try:
         return max(0.0, min(30.0, float(raw)))
     except ValueError:
@@ -346,7 +353,7 @@ def extract_first_user_prompt(transcript_path: str | None, conv: dict[str, Any],
     return ""
 
 
-def clean_generated_title(raw: str, max_len: int = 28) -> str:
+def clean_generated_title(raw: str, max_len: int = 60) -> str:
     text = raw.strip().splitlines()[0].strip() if raw.strip() else ""
     text = text.strip(" \t\r\n\"'“”‘’「」『』《》【】[]()")
     text = re.sub(r"[。，、；：！？.,;:!?]+$", "", text).strip()
@@ -593,7 +600,7 @@ def run_ensure_title(cid: str, expected_title: str) -> int:
             log_line(f"ensure_title ok cid={cid} title={current_title!r}")
             return 0
 
-        lang_spec = resolve_lang_spec(_pick_setting("ZH_TITLE_LANG", "AUTO_TITLE_LANG", default=DEFAULT_LANG))
+        lang_spec = resolve_lang_spec(_pick_setting("AUTO_TITLE_LANG", "ZH_TITLE_LANG", default=DEFAULT_LANG))
         script_re = lang_spec.get("script_re")
         if current_title and script_re is not None and script_re.search(current_title):
             log_line(f"ensure_title ok_script cid={cid} title={current_title!r}")
@@ -612,7 +619,7 @@ def run_ensure_title(cid: str, expected_title: str) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Auto-rename Antigravity conversation titles to any language.")
+    parser = argparse.ArgumentParser(description="Auto-rename Antigravity conversation titles in any language.")
     parser.add_argument("--apply-current", action="store_true", help="Rename current conversation from agent env")
     parser.add_argument("--ensure-title", nargs=2, metavar=("CID", "TITLE"), help="5s safeguard against overwrite")
     parser.add_argument("--inline", action="store_true", help="Run synchronously from stdin payload JSON")

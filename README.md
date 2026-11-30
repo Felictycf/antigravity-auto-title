@@ -1,14 +1,14 @@
 [English](README.md) | [简体中文](README_ZH.md)
 
-# antigravity-zh-title
+# antigravity-auto-title
 
-Automatically generate and set **Chinese or any-language conversation titles** (`annotations.title`) for every new Google Antigravity session — instead of the default English auto-generated titles.
+Automatically generate and set **multi-language conversation titles** (`annotations.title`) for every new Google Antigravity session — replacing the default English-only auto-generated titles.
 
-Supports **Simplified/Traditional Chinese (`zh`, `zh-TW`), Japanese (`ja`), Korean (`ko`), Spanish (`es`), French (`fr`), German (`de`), Russian (`ru`), Arabic (`ar`), `auto` (match your prompt's language), or any custom language**.
+Out of the box, `AUTO_TITLE_LANG=auto` **matches the language of your first prompt**, or you can pin any target language: **Simplified/Traditional Chinese (`zh`, `zh-TW`), Japanese (`ja`), Korean (`ko`), Spanish (`es`), French (`fr`), German (`de`), Russian (`ru`), Arabic (`ar`), or any custom language**.
 
 ## Why This Exists (Root Causes & Pitfalls)
 
-Google Antigravity currently has no native setting to switch auto-generated sidebar titles to another language. Four subtle pitfalls make naive workarounds fail:
+Google Antigravity currently has no native setting to control the language of auto-generated sidebar titles. Four subtle pitfalls make naive workarounds fail:
 
 1. **`GEMINI.md` global rules don't control titles**
    Even if you instruct the model in `~/.gemini/GEMINI.md` to always respond in your target language, Antigravity's background service generates `annotations.title` independently in English.
@@ -25,68 +25,68 @@ This solution combines a lightweight `SessionStart` hook (`injectSteps`) with a 
 
 ```mermaid
 flowchart LR
-    A["New Conversation Starts"] --> B["SessionStart Hook: auto_zh_title.py"]
+    A["New Conversation Starts"] --> B["SessionStart Hook: auto_title.py"]
     B -->|"Already in processed.json"| Z["Return {} (No-op)"]
     B -->|"New session"| C["Inject silent Turn-1 instruction via injectSteps"]
     C --> D["Agent runs --apply-current via run_command"]
     D --> E["Skip if subagent or title matches target script"]
     E --> F["Extract first user prompt from transcript.jsonl"]
-    F --> G["Call configured LLM with ZH_TITLE_LANG / auto"]
+    F --> G["Call configured LLM with AUTO_TITLE_LANG (auto or pinned)"]
     G --> H["ConversationService/UpdateConversation"]
     H --> I["Spawn 5s --ensure-title exact-match safeguard"]
 ```
 
-- **Zero impact on subsequent turns**: Once processed, the conversation ID is recorded in `~/.cache/antigravity-zh-title/processed.json`. Subsequent turns skip immediately.
+- **Zero impact on subsequent turns**: Once processed, the conversation ID is recorded in `~/.cache/antigravity-auto-title/processed.json`. Subsequent turns skip immediately.
 - **Subagent safe**: Automatically skips child/subagent conversations (`metadata.parentConversationId` non-empty).
-- **Exact-match safeguard across all scripts**: After renaming, `--ensure-title` sleeps `ZH_TITLE_SAFEGUARD_DELAY` (5s default) and restores the new title if Antigravity's async English titler overwrote it — works for both non-Latin scripts and Latin-script languages like French, Spanish, or German.
-- **Secret safe**: Reads your API key from an env var or `~/.gemini/config/hooks/auto_zh_title.env` (`chmod 600`) and passes auth/CSRF headers to `curl` via stdin (`-K -`), keeping secrets out of process `argv` and logs.
+- **Exact-match safeguard across all scripts**: After renaming, `--ensure-title` sleeps `AUTO_TITLE_SAFEGUARD_DELAY` (5s default) and restores the new title if Antigravity's async English titler overwrote it — works for both non-Latin scripts and Latin-script languages like French, Spanish, or German.
+- **Secret safe**: Reads your API key from an env var or `~/.gemini/config/hooks/auto_title.env` (`chmod 600`) and passes auth/CSRF headers to `curl` via stdin (`-K -`), keeping secrets out of process `argv` and logs.
 
 ## Quick Start
 
 ### Option A: Install Script
 
 ```bash
-git clone https://github.com/Felictycf/antigravity-zh-title.git
-cd antigravity-zh-title
+git clone https://github.com/Felictycf/antigravity-auto-title.git
+cd antigravity-auto-title
 ./install.sh
 ```
 
-Then edit `~/.gemini/config/hooks/auto_zh_title.env` and set `ZH_TITLE_API_KEY` (and optionally `ZH_TITLE_LANG`):
+Then edit `~/.gemini/config/hooks/auto_title.env` and set `AUTO_TITLE_API_KEY` (and optionally `AUTO_TITLE_LANG`):
 
 ```env
-# Target language: zh (default), zh-TW, ja, ko, es, fr, de, ru, ar, auto, etc.
-ZH_TITLE_LANG=zh
+# Target language: auto (default, matches prompt), zh, zh-TW, ja, ko, es, fr, de, ru, ar, etc.
+AUTO_TITLE_LANG=auto
 
 # DeepSeek OpenAI-compatible (default)
-ZH_TITLE_API_KEY=YOUR_API_KEY_HERE
-ZH_TITLE_BASE_URL=https://api.deepseek.com/v1
-ZH_TITLE_MODEL=deepseek-chat
-ZH_TITLE_API_FORMAT=openai
+AUTO_TITLE_API_KEY=YOUR_API_KEY_HERE
+AUTO_TITLE_BASE_URL=https://api.deepseek.com/v1
+AUTO_TITLE_MODEL=deepseek-chat
+AUTO_TITLE_API_FORMAT=openai
 ```
 
-Start a new Antigravity conversation and send a message — within a few seconds, the sidebar title will update to your chosen language.
+Start a new Antigravity conversation and send a message — within a few seconds, the sidebar title will update to match your prompt or chosen language.
 
 ### Option B: Manual Installation
 
-1. Copy `hooks/auto_zh_title.py` to `~/.gemini/config/hooks/auto_zh_title.py` and make it executable:
+1. Copy `hooks/auto_title.py` to `~/.gemini/config/hooks/auto_title.py` and make it executable:
 
    ```bash
    mkdir -p ~/.gemini/config/hooks
-   cp hooks/auto_zh_title.py ~/.gemini/config/hooks/auto_zh_title.py
-   chmod +x ~/.gemini/config/hooks/auto_zh_title.py
+   cp hooks/auto_title.py ~/.gemini/config/hooks/auto_title.py
+   chmod +x ~/.gemini/config/hooks/auto_title.py
    ```
 
-2. Copy `.env.example` to `~/.gemini/config/hooks/auto_zh_title.env` (`chmod 600`) and fill in your API key and `ZH_TITLE_LANG`.
+2. Copy `.env.example` to `~/.gemini/config/hooks/auto_title.env` (`chmod 600`) and fill in your API key and `AUTO_TITLE_LANG`.
 
-3. Add `"auto-zh-title"` to `~/.gemini/config/hooks.json` (see `hooks.example.json`):
+3. Add `"auto-title"` to `~/.gemini/config/hooks.json` (see `hooks.example.json`):
 
    ```json
    {
-     "auto-zh-title": {
+     "auto-title": {
        "SessionStart": [
          {
            "type": "command",
-           "command": "python3 ~/.gemini/config/hooks/auto_zh_title.py",
+           "command": "python3 ~/.gemini/config/hooks/auto_title.py",
            "timeout": 5
          }
        ]
@@ -98,11 +98,11 @@ Start a new Antigravity conversation and send a message — within a few seconds
 
 ## Multi-Language Support
 
-Set `ZH_TITLE_LANG` (or `AUTO_TITLE_LANG`) in `~/.gemini/config/hooks/auto_zh_title.env`:
+Set `AUTO_TITLE_LANG` in `~/.gemini/config/hooks/auto_title.env` (legacy `ZH_TITLE_LANG` is also supported):
 
-| `ZH_TITLE_LANG` | Behavior / Output Language | Default Max Length |
+| `AUTO_TITLE_LANG` | Behavior / Output Language | Default Max Length |
 | --- | --- | --- |
-| `auto` | **Follows your first message's language** (write in Japanese -> Japanese title; French -> French title; Chinese -> Chinese title) | 60 chars |
+| `auto` _(default)_ | **Follows your first message's language** (write in Chinese -> Chinese title; Japanese -> Japanese title; French -> French title) | 60 chars |
 | `zh` / `zh-CN` | Simplified Chinese (简体中文) | 28 chars |
 | `zh-TW` / `zh-HK` | Traditional Chinese (繁體中文) | 28 chars |
 | `ja` | Japanese (日本語) | 28 chars |
@@ -113,63 +113,63 @@ Set `ZH_TITLE_LANG` (or `AUTO_TITLE_LANG`) in `~/.gemini/config/hooks/auto_zh_ti
 
 ### Custom Prompt Template
 
-If you want strict formatting (for example, adding a prefix or enforcing a specific style), set `ZH_TITLE_PROMPT`:
+If you want strict formatting (for example, adding a prefix or enforcing a specific style), set `AUTO_TITLE_PROMPT`:
 
 ```env
-ZH_TITLE_LANG=ja
-ZH_TITLE_PROMPT=次のユーザー入力を日本語の簡潔な会話タイトル（8〜16文字）に要約してください。タイトルのみ出力してください：\n{prompt}
+AUTO_TITLE_LANG=ja
+AUTO_TITLE_PROMPT=次のユーザー入力を日本語の簡潔な会話タイトル（8〜16文字）に要約してください。タイトルのみ出力してください：\n{prompt}
 ```
 
 Available placeholders: `{prompt}` (first user message) and `{lang}` (resolved language label).
 
 ## Configuration Reference
 
-Settings are loaded from process environment variables first, falling back to `~/.gemini/config/hooks/auto_zh_title.env` (or `ZH_TITLE_ENV_FILE`). `AUTO_TITLE_*` aliases are also accepted for all keys.
+Settings are loaded from process environment variables first, falling back to `~/.gemini/config/hooks/auto_title.env` (or `AUTO_TITLE_ENV_FILE`, with fallback to legacy `auto_zh_title.env` and `ZH_TITLE_*` variable names):
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `ZH_TITLE_LANG` | `zh` | Target title language (`zh`, `zh-TW`, `ja`, `ko`, `fr`, `es`, `de`, `auto`, or any custom language name) |
-| `ZH_TITLE_API_KEY` | _(required)_ | API key for title generation (also checks `DEEPSEEK_API_KEY`, `OPENAI_API_KEY`) |
-| `ZH_TITLE_BASE_URL` | `https://api.deepseek.com/v1` | API base URL |
-| `ZH_TITLE_MODEL` | `deepseek-chat` | Model ID used to summarize the first prompt |
-| `ZH_TITLE_API_FORMAT` | `auto` | `auto`, `openai`, or `anthropic` (`auto` picks `anthropic` when `"anthropic"` appears in `ZH_TITLE_BASE_URL`) |
-| `ZH_TITLE_DISABLE_THINKING` | `true` | Sends `"thinking": {"type": "disabled"}` for Anthropic-format reasoning models (avoids burning `max_tokens` on thinking) |
-| `ZH_TITLE_MAX_LEN` | `28` (CJK) / `60` (other) | Maximum character length for generated titles (`8`–`120`) |
-| `ZH_TITLE_PROMPT` | _(built-in)_ | Optional custom prompt template supporting `{prompt}` and `{lang}` |
-| `ZH_TITLE_SAFEGUARD_DELAY` | `5.0` | Seconds before `--ensure-title` checks that the generated title wasn't overwritten |
-| `ZH_TITLE_ENV_FILE` | `~/.gemini/config/hooks/auto_zh_title.env` | Custom path to the env file |
+| `AUTO_TITLE_LANG` | `auto` | Target title language (`auto`, `zh`, `zh-TW`, `ja`, `ko`, `fr`, `es`, `de`, or any custom language name) |
+| `AUTO_TITLE_API_KEY` | _(required)_ | API key for title generation (also checks `ZH_TITLE_API_KEY`, `DEEPSEEK_API_KEY`, `OPENAI_API_KEY`) |
+| `AUTO_TITLE_BASE_URL` | `https://api.deepseek.com/v1` | API base URL |
+| `AUTO_TITLE_MODEL` | `deepseek-chat` | Model ID used to summarize the first prompt |
+| `AUTO_TITLE_API_FORMAT` | `auto` | `auto`, `openai`, or `anthropic` (`auto` picks `anthropic` when `"anthropic"` appears in `AUTO_TITLE_BASE_URL`) |
+| `AUTO_TITLE_DISABLE_THINKING` | `true` | Sends `"thinking": {"type": "disabled"}` for Anthropic-format reasoning models (avoids burning `max_tokens` on thinking) |
+| `AUTO_TITLE_MAX_LEN` | `28` (CJK) / `60` (other) | Maximum character length for generated titles (`8`–`120`) |
+| `AUTO_TITLE_PROMPT` | _(built-in)_ | Optional custom prompt template supporting `{prompt}` and `{lang}` |
+| `AUTO_TITLE_SAFEGUARD_DELAY` | `5.0` | Seconds before `--ensure-title` checks that the generated title wasn't overwritten |
+| `AUTO_TITLE_ENV_FILE` | `~/.gemini/config/hooks/auto_title.env` | Custom path to the env file |
 
 ### Model Presets
 
 - **DeepSeek V4 Flash (Anthropic endpoint, ~0.6s)**:
   ```env
-  ZH_TITLE_API_KEY=YOUR_API_KEY_HERE
-  ZH_TITLE_BASE_URL=https://api.deepseek.com/anthropic
-  ZH_TITLE_MODEL=deepseek-v4-flash
-  ZH_TITLE_API_FORMAT=anthropic
-  ZH_TITLE_DISABLE_THINKING=true
+  AUTO_TITLE_API_KEY=YOUR_API_KEY_HERE
+  AUTO_TITLE_BASE_URL=https://api.deepseek.com/anthropic
+  AUTO_TITLE_MODEL=deepseek-v4-flash
+  AUTO_TITLE_API_FORMAT=anthropic
+  AUTO_TITLE_DISABLE_THINKING=true
   ```
 - **Local Ollama**:
   ```env
-  ZH_TITLE_API_KEY=ollama
-  ZH_TITLE_BASE_URL=http://127.0.0.1:11434/v1
-  ZH_TITLE_MODEL=qwen2.5:7b
-  ZH_TITLE_API_FORMAT=openai
+  AUTO_TITLE_API_KEY=ollama
+  AUTO_TITLE_BASE_URL=http://127.0.0.1:11434/v1
+  AUTO_TITLE_MODEL=qwen2.5:7b
+  AUTO_TITLE_API_FORMAT=openai
   ```
 
 ## Testing & Troubleshooting
 
 - **Test `SessionStart` output locally**:
   ```bash
-  echo '{"conversationId":"test-conv"}' | python3 ~/.gemini/config/hooks/auto_zh_title.py
+  echo '{"conversationId":"test-conv"}' | python3 ~/.gemini/config/hooks/auto_title.py
   ```
 - **Test full rename inside an Antigravity agent shell (`--inline`)**:
   ```bash
-  ZH_TITLE_LANG=ja python3 -c 'import json, os; cid=os.environ["ANTIGRAVITY_CONVERSATION_ID"]; print(json.dumps({"conversationId": cid, "lastUserInput": "テストタイトル"}))' \
-    | ZH_TITLE_LANG=ja python3 ~/.gemini/config/hooks/auto_zh_title.py --inline
+  AUTO_TITLE_LANG=ja python3 -c 'import json, os; cid=os.environ["ANTIGRAVITY_CONVERSATION_ID"]; print(json.dumps({"conversationId": cid, "lastUserInput": "テストタイトル"}))' \
+    | AUTO_TITLE_LANG=ja python3 ~/.gemini/config/hooks/auto_title.py --inline
   ```
 - **Check execution logs**:
-  `~/.cache/antigravity-zh-title/hook.log`
+  `~/.cache/antigravity-auto-title/hook.log`
 - **Check Antigravity hook parsing errors**:
   - macOS: `~/Library/Logs/Antigravity/language_server.log` (search for `hooks.go` or `Failed to parse hooks file`)
 
@@ -180,8 +180,8 @@ Settings are loaded from process environment variables first, falling back to `~
 
 ## Uninstall
 
-1. Remove the `"auto-zh-title"` block from `~/.gemini/config/hooks.json`.
-2. Delete `~/.gemini/config/hooks/auto_zh_title.py`, `~/.gemini/config/hooks/auto_zh_title.env`, and `~/.cache/antigravity-zh-title/`.
+1. Remove the `"auto-title"` block from `~/.gemini/config/hooks.json`.
+2. Delete `~/.gemini/config/hooks/auto_title.py`, `~/.gemini/config/hooks/auto_title.env`, and `~/.cache/antigravity-auto-title/`.
 
 ## License
 
