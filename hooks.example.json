@@ -1,0 +1,11 @@
+{
+  "auto-zh-title": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ~/.gemini/config/hooks/auto_zh_title.py",
+        "timeout": 5
+      }
+    ]
+  }
+}
