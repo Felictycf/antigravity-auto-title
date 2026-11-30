@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Antigravity SessionStart hook + --apply-current helper: auto-set Chinese conversation titles."""
+"""Antigravity SessionStart hook + --apply-current helper: auto-set multi-language conversation titles."""
 
 from __future__ import annotations
 
@@ -25,15 +25,56 @@ DEFAULT_ENV_FILE = Path.home() / ".gemini" / "config" / "hooks" / "auto_zh_title
 
 DEFAULT_BASE_URL = "https://api.deepseek.com/v1"
 DEFAULT_MODEL = "deepseek-chat"
+DEFAULT_LANG = "zh"
 MAX_PROCESSED_ENTRIES = 2000
-ZH_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
+
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+JA_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+JA_KANA_RE = re.compile(r"[\u3040-\u30ff]")
+KO_RE = re.compile(r"[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]")
+CYRILLIC_RE = re.compile(r"[\u0400-\u04ff]")
+ARABIC_RE = re.compile(r"[\u0600-\u06ff]")
+HEBREW_RE = re.compile(r"[\u0590-\u05ff]")
+DEVANAGARI_RE = re.compile(r"[\u0900-\u097f]")
+THAI_RE = re.compile(r"[\u0e00-\u0e7f]")
+GREEK_RE = re.compile(r"[\u0370-\u03ff]")
+
+LANG_SPECS: dict[str, dict[str, Any]] = {
+    "auto": {"label": "Auto (match user prompt language)", "is_cjk": False, "script_re": None, "default_max_len": 60},
+    "zh": {"label": "Simplified Chinese (简体中文)", "is_cjk": True, "script_re": CJK_RE, "default_max_len": 28},
+    "zh-cn": {"label": "Simplified Chinese (简体中文)", "is_cjk": True, "script_re": CJK_RE, "default_max_len": 28},
+    "zh-tw": {"label": "Traditional Chinese (繁體中文)", "is_cjk": True, "script_re": CJK_RE, "default_max_len": 28},
+    "zh-hk": {"label": "Traditional Chinese (繁體中文)", "is_cjk": True, "script_re": CJK_RE, "default_max_len": 28},
+    "ja": {"label": "Japanese (日本語)", "is_cjk": True, "script_re": JA_RE, "default_max_len": 28},
+    "ko": {"label": "Korean (한국어)", "is_cjk": True, "script_re": KO_RE, "default_max_len": 28},
+    "ru": {"label": "Russian (Русский)", "is_cjk": False, "script_re": CYRILLIC_RE, "default_max_len": 60},
+    "uk": {"label": "Ukrainian (Українська)", "is_cjk": False, "script_re": CYRILLIC_RE, "default_max_len": 60},
+    "ar": {"label": "Arabic (العربية)", "is_cjk": False, "script_re": ARABIC_RE, "default_max_len": 60},
+    "fa": {"label": "Persian (فارسی)", "is_cjk": False, "script_re": ARABIC_RE, "default_max_len": 60},
+    "he": {"label": "Hebrew (עברית)", "is_cjk": False, "script_re": HEBREW_RE, "default_max_len": 60},
+    "hi": {"label": "Hindi (हिन्दी)", "is_cjk": False, "script_re": DEVANAGARI_RE, "default_max_len": 60},
+    "th": {"label": "Thai (ไทย)", "is_cjk": False, "script_re": THAI_RE, "default_max_len": 60},
+    "el": {"label": "Greek (Ελληνικά)", "is_cjk": False, "script_re": GREEK_RE, "default_max_len": 60},
+    "en": {"label": "English", "is_cjk": False, "script_re": None, "default_max_len": 60},
+    "es": {"label": "Spanish (Español)", "is_cjk": False, "script_re": None, "default_max_len": 60},
+    "fr": {"label": "French (Français)", "is_cjk": False, "script_re": None, "default_max_len": 60},
+    "de": {"label": "German (Deutsch)", "is_cjk": False, "script_re": None, "default_max_len": 60},
+    "pt": {"label": "Portuguese (Português)", "is_cjk": False, "script_re": None, "default_max_len": 60},
+    "it": {"label": "Italian (Italiano)", "is_cjk": False, "script_re": None, "default_max_len": 60},
+    "vi": {"label": "Vietnamese (Tiếng Việt)", "is_cjk": False, "script_re": None, "default_max_len": 60},
+    "tr": {"label": "Turkish (Türkçe)", "is_cjk": False, "script_re": None, "default_max_len": 60},
+    "nl": {"label": "Dutch (Nederlands)", "is_cjk": False, "script_re": None, "default_max_len": 60},
+    "pl": {"label": "Polish (Polski)", "is_cjk": False, "script_re": None, "default_max_len": 60},
+    "id": {"label": "Indonesian (Bahasa Indonesia)", "is_cjk": False, "script_re": None, "default_max_len": 60},
+}
 
 SCRIPT_PATH = str(Path(__file__).resolve())
 INJECT_INSTRUCTION = (
-    "会话中文标题自动设置（仅首轮静默执行一次）：请在本轮回复前，先调用 run_command 执行 "
-    f"`python3 {SCRIPT_PATH} --apply-current`，"
-    "将当前会话标题设为中文。如果是子代理或没有 run_command 工具则跳过；"
-    "执行后正常回答用户问题，无需向用户提及此步骤。"
+    "Silent one-time Turn-1 setup: before replying, call run_command to execute "
+    f"`python3 {SCRIPT_PATH} --apply-current` "
+    "to set this conversation's title in the user's preferred language. "
+    "Skip if running as a subagent or if run_command is unavailable, "
+    "then answer the user normally without mentioning this step."
 )
 
 
@@ -147,34 +188,101 @@ def parse_env_file(path: Path) -> dict[str, str]:
     return values
 
 
-def load_llm_config() -> dict[str, Any] | None:
-    """Load LLM settings from process env and optional env file without logging secrets."""
-    env_file = Path(os.environ.get("ZH_TITLE_ENV_FILE", "").strip() or DEFAULT_ENV_FILE)
+def _pick_setting(*keys: str, default: str = "") -> str:
+    env_file = Path(
+        os.environ.get("ZH_TITLE_ENV_FILE", "").strip()
+        or os.environ.get("AUTO_TITLE_ENV_FILE", "").strip()
+        or DEFAULT_ENV_FILE
+    )
     file_cfg = parse_env_file(env_file)
+    for key in keys:
+        val = os.environ.get(key, "").strip()
+        if val and not val.startswith(("{", "$")):
+            return val
+    for key in keys:
+        val = file_cfg.get(key, "").strip()
+        if val and not val.startswith(("{", "$")):
+            return val
+    return default
 
-    def pick(*keys: str, default: str = "") -> str:
-        for key in keys:
-            val = os.environ.get(key, "").strip()
-            if val and not val.startswith(("{", "$")):
-                return val
-        for key in keys:
-            val = file_cfg.get(key, "").strip()
-            if val and not val.startswith(("{", "$")):
-                return val
-        return default
 
-    api_key = pick("ZH_TITLE_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY")
+def resolve_lang_spec(lang_raw: str) -> dict[str, Any]:
+    raw = (lang_raw or DEFAULT_LANG).strip() or DEFAULT_LANG
+    norm = raw.lower().replace("_", "-")
+    if norm in LANG_SPECS:
+        spec = dict(LANG_SPECS[norm])
+        spec["code"] = norm
+        return spec
+    return {
+        "code": norm,
+        "label": raw,
+        "is_cjk": False,
+        "script_re": None,
+        "default_max_len": 60,
+    }
+
+
+def detect_non_latin_script(text: str) -> re.Pattern[str] | None:
+    if JA_KANA_RE.search(text):
+        return JA_RE
+    if KO_RE.search(text):
+        return KO_RE
+    if CJK_RE.search(text):
+        return CJK_RE
+    if CYRILLIC_RE.search(text):
+        return CYRILLIC_RE
+    if ARABIC_RE.search(text):
+        return ARABIC_RE
+    if HEBREW_RE.search(text):
+        return HEBREW_RE
+    if DEVANAGARI_RE.search(text):
+        return DEVANAGARI_RE
+    if THAI_RE.search(text):
+        return THAI_RE
+    if GREEK_RE.search(text):
+        return GREEK_RE
+    return None
+
+
+def should_skip_existing_title(current_title: str, lang_spec: dict[str, Any], prompt_text: str) -> bool:
+    if not current_title:
+        return False
+    if lang_spec["code"] == "auto":
+        detected = detect_non_latin_script(prompt_text)
+        return bool(detected and detected.search(current_title))
+    script_re = lang_spec.get("script_re")
+    if script_re is not None:
+        return bool(script_re.search(current_title))
+    return False
+
+
+def load_llm_config() -> dict[str, Any] | None:
+    """Load LLM and language settings without logging secrets."""
+    api_key = _pick_setting("ZH_TITLE_API_KEY", "AUTO_TITLE_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY")
     if not api_key or api_key == "YOUR_API_KEY_HERE":
         return None
 
-    base_url = pick("ZH_TITLE_BASE_URL", default=DEFAULT_BASE_URL).rstrip("/")
-    model = pick("ZH_TITLE_MODEL", default=DEFAULT_MODEL)
-    api_format = pick("ZH_TITLE_API_FORMAT", default="auto").lower()
+    base_url = _pick_setting("ZH_TITLE_BASE_URL", "AUTO_TITLE_BASE_URL", default=DEFAULT_BASE_URL).rstrip("/")
+    model = _pick_setting("ZH_TITLE_MODEL", "AUTO_TITLE_MODEL", default=DEFAULT_MODEL)
+    api_format = _pick_setting("ZH_TITLE_API_FORMAT", "AUTO_TITLE_API_FORMAT", default="auto").lower()
     if api_format == "auto":
         api_format = "anthropic" if "anthropic" in base_url.lower() else "openai"
 
-    disable_thinking_raw = pick("ZH_TITLE_DISABLE_THINKING", default="true").lower()
+    disable_thinking_raw = _pick_setting(
+        "ZH_TITLE_DISABLE_THINKING", "AUTO_TITLE_DISABLE_THINKING", default="true"
+    ).lower()
     disable_thinking = disable_thinking_raw in ("1", "true", "yes", "on")
+
+    lang_spec = resolve_lang_spec(_pick_setting("ZH_TITLE_LANG", "AUTO_TITLE_LANG", default=DEFAULT_LANG))
+    custom_prompt = _pick_setting("ZH_TITLE_PROMPT", "AUTO_TITLE_PROMPT", default="")
+
+    max_len_raw = _pick_setting("ZH_TITLE_MAX_LEN", "AUTO_TITLE_MAX_LEN", default="")
+    max_len = int(lang_spec["default_max_len"])
+    if max_len_raw:
+        try:
+            max_len = max(8, min(120, int(max_len_raw)))
+        except ValueError:
+            pass
 
     return {
         "api_key": api_key,
@@ -182,17 +290,14 @@ def load_llm_config() -> dict[str, Any] | None:
         "model": model,
         "api_format": api_format,
         "disable_thinking": disable_thinking,
+        "lang_spec": lang_spec,
+        "custom_prompt": custom_prompt,
+        "max_len": max_len,
     }
 
 
 def get_safeguard_delay() -> float:
-    env_file = Path(os.environ.get("ZH_TITLE_ENV_FILE", "").strip() or DEFAULT_ENV_FILE)
-    file_cfg = parse_env_file(env_file)
-    raw = (
-        os.environ.get("ZH_TITLE_SAFEGUARD_DELAY", "").strip()
-        or file_cfg.get("ZH_TITLE_SAFEGUARD_DELAY", "").strip()
-        or "5.0"
-    )
+    raw = _pick_setting("ZH_TITLE_SAFEGUARD_DELAY", "AUTO_TITLE_SAFEGUARD_DELAY", default="5.0")
     try:
         return max(0.0, min(30.0, float(raw)))
     except ValueError:
@@ -241,22 +346,50 @@ def extract_first_user_prompt(transcript_path: str | None, conv: dict[str, Any],
     return ""
 
 
-def clean_generated_title(raw: str) -> str:
+def clean_generated_title(raw: str, max_len: int = 28) -> str:
     text = raw.strip().splitlines()[0].strip() if raw.strip() else ""
     text = text.strip(" \t\r\n\"'“”‘’「」『』《》【】[]()")
     text = re.sub(r"[。，、；：！？.,;:!?]+$", "", text).strip()
-    if len(text) > 28:
-        text = text[:28].rstrip()
+    if len(text) > max_len:
+        truncated = text[:max_len]
+        if " " in truncated:
+            last_space = truncated.rfind(" ")
+            if last_space >= max_len // 2:
+                truncated = truncated[:last_space]
+        text = truncated.rstrip()
     return text
 
 
-def generate_chinese_title(cfg: dict[str, Any], prompt_text: str) -> str:
-    prompt = (
-        "请把下面这条用户输入总结成一个8到16字的简洁中文会话标题。"
-        "只输出标题本身，不要引号、句号、序号或任何解释。"
-        "专有名词（如 Antigravity、DeepSeek、Git、API 等）可保留英文，主体必须为中文：\n"
+def build_title_prompt(lang_spec: dict[str, Any], prompt_text: str, custom_prompt: str = "") -> str:
+    if custom_prompt.strip():
+        rendered = custom_prompt.replace("{lang}", str(lang_spec["label"]))
+        if "{prompt}" in rendered:
+            return rendered.replace("{prompt}", prompt_text)
+        return f"{rendered.rstrip()}\n{prompt_text}"
+
+    if lang_spec["code"] == "auto":
+        return (
+            "Summarize the user's message below into a concise conversation title "
+            "in the exact same language as the user's message "
+            "(8-16 characters for CJK languages, or 3-8 words for alphabetic languages). "
+            "Output ONLY the title itself without quotes, trailing punctuation, numbering, or explanations:\n"
+            f"{prompt_text}"
+        )
+
+    length_hint = "8-16 characters" if lang_spec["is_cjk"] else "3-8 words"
+    return (
+        f"Summarize the user's message below into a concise conversation title in {lang_spec['label']} "
+        f"({length_hint}). "
+        "Keep proper nouns/technical terms (e.g., Antigravity, DeepSeek, Git, API) as-is when appropriate, "
+        f"while writing the main title in {lang_spec['label']}. "
+        "Output ONLY the title itself without quotes, trailing punctuation, numbering, or explanations:\n"
         f"{prompt_text}"
     )
+
+
+def generate_title(cfg: dict[str, Any], prompt_text: str) -> str:
+    lang_spec = cfg["lang_spec"]
+    prompt = build_title_prompt(lang_spec, prompt_text, cfg.get("custom_prompt", ""))
 
     base_url = cfg["base_url"].rstrip("/")
     api_key = cfg["api_key"]
@@ -266,7 +399,7 @@ def generate_chinese_title(cfg: dict[str, Any], prompt_text: str) -> str:
         url = base_url if base_url.endswith("/v1/messages") else f"{base_url}/v1/messages"
         body: dict[str, Any] = {
             "model": model,
-            "max_tokens": 64,
+            "max_tokens": 96,
             "messages": [{"role": "user", "content": prompt}],
         }
         if cfg["disable_thinking"]:
@@ -301,7 +434,7 @@ def generate_chinese_title(cfg: dict[str, Any], prompt_text: str) -> str:
             },
             body={
                 "model": model,
-                "max_tokens": 64,
+                "max_tokens": 96,
                 "temperature": 0.2,
                 "messages": [{"role": "user", "content": prompt}],
             },
@@ -317,9 +450,13 @@ def generate_chinese_title(cfg: dict[str, Any], prompt_text: str) -> str:
             msg = choices[0].get("message") or {}
             text_out = str(msg.get("content") or "")
 
-    title = clean_generated_title(text_out)
-    if not title or not ZH_CHAR_RE.search(title):
-        raise RuntimeError(f"generated title invalid or lacks Chinese: {text_out!r}")
+    title = clean_generated_title(text_out, max_len=cfg["max_len"])
+    if not title:
+        raise RuntimeError(f"generated title is empty: {text_out!r}")
+
+    script_re = lang_spec.get("script_re")
+    if script_re is not None and not script_re.search(title):
+        raise RuntimeError(f"generated title does not match target script ({lang_spec['code']}): {text_out!r}")
     return title
 
 
@@ -366,6 +503,11 @@ def process_apply(
                 log_line(f"cid={cid} apply_skip: already_processed status={processed[cid].get('status')}")
                 return True
 
+            llm_cfg = load_llm_config()
+            if not llm_cfg:
+                log_line(f"cid={cid} missing_llm_api_key")
+                return False
+
             conv = ls_call(ls_addr, csrf, "GetConversation", {"conversationId": cid})
             meta = conv.get("metadata") or {}
             if meta.get("parentConversationId"):
@@ -373,23 +515,22 @@ def process_apply(
                 log_line(f"cid={cid} skipped_subagent")
                 return True
 
-            current_title = str((conv.get("annotations") or {}).get("title") or "").strip()
-            if current_title and ZH_CHAR_RE.search(current_title):
-                save_processed_entry(cid, {"status": "skipped_zh", "title": current_title})
-                log_line(f"cid={cid} skipped_zh title={current_title!r}")
-                return True
-
             prompt_text = extract_first_user_prompt(transcript_path, conv, fallback_input=fallback_input)
             if not prompt_text:
                 log_line(f"cid={cid} apply_skip: empty prompt_text")
                 return False
 
-            llm_cfg = load_llm_config()
-            if not llm_cfg:
-                log_line(f"cid={cid} missing_llm_api_key")
-                return False
+            current_title = str((conv.get("annotations") or {}).get("title") or "").strip()
+            lang_spec = llm_cfg["lang_spec"]
+            if should_skip_existing_title(current_title, lang_spec, prompt_text):
+                save_processed_entry(
+                    cid,
+                    {"status": "skipped_target_lang", "lang": lang_spec["code"], "title": current_title},
+                )
+                log_line(f"cid={cid} skipped_target_lang lang={lang_spec['code']} title={current_title!r}")
+                return True
 
-            new_title = generate_chinese_title(llm_cfg, prompt_text)
+            new_title = generate_title(llm_cfg, prompt_text)
             updated = ls_call(
                 ls_addr,
                 csrf,
@@ -405,11 +546,15 @@ def process_apply(
                 cid,
                 {
                     "status": "renamed",
+                    "lang": lang_spec["code"],
                     "original_title": current_title,
                     "title": new_title,
                 },
             )
-            log_line(f"cid={cid} apply_current renamed original={current_title!r} new={new_title!r}")
+            log_line(
+                f"cid={cid} apply_current renamed lang={lang_spec['code']} "
+                f"original={current_title!r} new={new_title!r}"
+            )
 
             if spawn_safeguard:
                 try:
@@ -444,9 +589,16 @@ def run_ensure_title(cid: str, expected_title: str) -> int:
             return 0
         conv = ls_call(ls_addr, csrf, "GetConversation", {"conversationId": cid})
         current_title = str((conv.get("annotations") or {}).get("title") or "").strip()
-        if current_title and ZH_CHAR_RE.search(current_title):
+        if current_title == expected_title:
             log_line(f"ensure_title ok cid={cid} title={current_title!r}")
             return 0
+
+        lang_spec = resolve_lang_spec(_pick_setting("ZH_TITLE_LANG", "AUTO_TITLE_LANG", default=DEFAULT_LANG))
+        script_re = lang_spec.get("script_re")
+        if current_title and script_re is not None and script_re.search(current_title):
+            log_line(f"ensure_title ok_script cid={cid} title={current_title!r}")
+            return 0
+
         ls_call(
             ls_addr,
             csrf,
@@ -460,7 +612,7 @@ def run_ensure_title(cid: str, expected_title: str) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Auto-rename English Antigravity titles to Chinese.")
+    parser = argparse.ArgumentParser(description="Auto-rename Antigravity conversation titles to any language.")
     parser.add_argument("--apply-current", action="store_true", help="Rename current conversation from agent env")
     parser.add_argument("--ensure-title", nargs=2, metavar=("CID", "TITLE"), help="5s safeguard against overwrite")
     parser.add_argument("--inline", action="store_true", help="Run synchronously from stdin payload JSON")
